@@ -1,6 +1,6 @@
 # mygpt
 
-Local inference experiments on **EleutherAI Pythia-70M**. The project measures the effect of KV caching, grouped-query attention and a lightweight paged cache on decoding latency and GPU memory. It also evaluates RMSNorm using matched checkpoints and next-token prediction quality.
+Local inference experiments on **EleutherAI Pythia-70M**. The project measures inference time and GPU memory for KV caching, grouped-query attention (GQA), and a paged KV cache built with standard PyTorch operations. Matched continued-training runs test next-token prediction quality for GQA and RMSNorm.
 
 ## Measured results
 
@@ -8,12 +8,14 @@ All results below use Pythia-70M and a pinned WikiText-2 Raw split on one RTX 50
 
 | Change | Matched comparison | Measured effect |
 | --- | --- | --- |
-| Incremental KV cache | Same RMSNorm + GQA checkpoint, cache off vs. ordinary cache. Batch 32, 32-token prompt, 479 prediction positions | **12.952 → 2.009 s end to end (6.45×)** |
-| Grouped-query attention (GQA) | RMSNorm + 8 KV heads vs. RMSNorm + 4 KV heads. Batch 32, 512-token prompts, two training seeds | **18.38 → 9.19 MiB** of KV for the 1,568-token single-sequence cache case. Batch decode was **19.0% and 26.3% shorter** |
-| Paged KV cache | Ordinary cache vs. the current contiguous-page implementation. Same checkpoint, eight branches sharing 1,537 prefix tokens | **73.55 → 11.25 MiB** of KV storage and **239.40 → 203.45 MiB** peak PyTorch GPU allocation. Decode was **8.5–9.0% longer** across two runs |
-| RMSNorm | LayerNorm + MHA vs. RMSNorm + MHA after matched continued training | Test perplexity **465.42 → 254.00** and **628.22 → 248.35** across the two seeds. Perplexity measures next-token prediction quality, where lower is better |
+| KV cache | Same RMSNorm + GQA checkpoint, cache off vs. ordinary cache. Batch 32, 32-token prompts, 479 prediction positions | **12.952 → 2.009 s end to end (6.45×)** |
+| GQA | Fixed RMSNorm, 8 query heads, KV heads 8 → 4. Two seeds, 640 updates each | KV storage **18.38 → 9.19 MiB** at 1,568 tokens. WikiText-2 test loss fell **4.7% and 4.3%**. For batch 32 with 512-token prompts, decode time fell by **22.7% on average** across the two seeds. |
+| RMSNorm | Fixed GQA. LayerNorm vs. RMSNorm with matched continued training | Removes mean subtraction and **6,656 bias parameters**. Test loss **6.371 → 5.277** and **6.359 → 5.279**, about **17% lower** in both seeds. |
+| Paged KV cache | Ordinary cache vs. current paging. Same checkpoint, eight branches sharing 1,537 prefix tokens | **73.55 → 11.25 MiB** of KV storage and **239.40 → 203.45 MiB** peak PyTorch GPU allocation. Decode was **8.5–9.0% longer** across two runs. |
 
-The paged cache shares complete prefix pages and reads physically contiguous pages without copying them into a new tensor. With a 114-page budget and eight requests sharing a long prefix, it took **1,012 ms** versus **1,294 ms** for Transformers `paged|sdpa`. With 786 pages, the Transformers path took **312 ms** versus **942 ms** for mygpt by batching requests together. These two-backend measurements use the stock Pythia checkpoint.
+The GQA quality check scored all 60 WikiText-2 test articles per seed. With RMSNorm fixed, GQA lowered loss on all 60 in each seed. With LayerNorm fixed, the result depended on the seed. Test loss is the mean negative log-likelihood of the next token. [Per-article data](results/pythia_wikitext_gqa_quality_by_article.json)
+
+The paged cache assigns 16-token pages as requests grow, reducing unused space from reserving the maximum context for each request. The current implementation passes contiguous pages as tensor views, concatenates separated runs, and uses PyTorch's built-in SDPA. This keeps the paging implementation free of a separate custom CUDA kernel. Shared prefixes can also reuse complete pages. With a 114-page budget and eight requests sharing a long prefix, mygpt took **1,012 ms** versus **1,294 ms** for Transformers `paged|sdpa`. At 786 pages, the Transformers path batched the requests and took **312 ms** versus **942 ms** for mygpt. [Allocation and comparison details](PYTHIA_EXPERIMENTS.md#paged-cache-allocation-and-implementation)
 
 - [Experimental protocol and reproduction](PYTHIA_EXPERIMENTS.md)
 - [Formal results JSON](results/pythia_wikitext_final.json)
@@ -47,9 +49,10 @@ Run the commands from the repository root in the Python 3.12 environment used ab
 
    ```powershell
    python -X utf8 bench_pythia_wikitext.py --metrics-dir out/reproduced/training --out out/reproduced/formal.json
+   python -X utf8 evaluate_pythia_gqa_quality.py --metrics-dir out/reproduced/training --out out/reproduced/gqa-quality.json
    ```
 
-   Compare `out/reproduced/formal.json` with the [formal results JSON](results/pythia_wikitext_final.json). Use the [current paging commands](PYTHIA_EXPERIMENTS.md#reproduce-the-current-paged-cache) for the README's 8-branch paging measurements and compare against the [first run](results/pythia_wikitext_paging_optimized.json) and [repeat](results/pythia_wikitext_paging_optimized_repeat.json).
+   Compare `out/reproduced/formal.json` with the [formal results JSON](results/pythia_wikitext_final.json) and `gqa-quality.json` with the [per-article reference](results/pythia_wikitext_gqa_quality_by_article.json). Use the [current paging commands](PYTHIA_EXPERIMENTS.md#reproduce-the-current-paged-cache) for the README's 8-branch paging measurements and compare against the [first run](results/pythia_wikitext_paging_optimized.json) and [repeat](results/pythia_wikitext_paging_optimized_repeat.json).
 
 ## Project history
 
