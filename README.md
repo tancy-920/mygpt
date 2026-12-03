@@ -28,6 +28,29 @@ The paged cache shares complete prefix pages and reads physically contiguous pag
 python -X utf8 sample.py --prompt "The history of mathematics begins" --max-new-tokens 24 --cache paged
 ```
 
-Choose `--cache none`, `--cache dynamic` or `--cache paged`. The default uses the official LayerNorm and MHA weights. Select a matching derived checkpoint with `--norm rmsnorm --n-kv-head 4 --checkpoint ...` after [reproducing the continued training](PYTHIA_EXPERIMENTS.md#reproduce-the-experiments). Add `--json` for timing, GPU allocation and output token counts.
+Choose `--cache none`, `--cache dynamic` or `--cache paged`. The default uses the official LayerNorm and MHA weights. Select a matching derived checkpoint with `--norm rmsnorm --n-kv-head 4 --checkpoint ...` after [reproducing the continued training](PYTHIA_EXPERIMENTS.md#reproduce-the-four-main-experiments). Add `--json` for timing, GPU allocation and output token counts.
+
+## Reproduce the benchmarks
+
+Run the commands from the repository root in the Python 3.12 environment used above. The benchmark scripts require a CUDA GPU with BF16 support. Keep reference JSON files under `results/` and write new runs to `out/reproduced/`.
+
+1. **Prepare the inputs.** Follow the [pinned Pythia-70M setup](LOCAL_DEPLOYMENT.md#prepare-the-runtime-and-model) and the [WikiText-2 download commands](PYTHIA_EXPERIMENTS.md#download-wikitext-2-raw). Install PyArrow as shown there.
+2. **Check paging with the official weights.** Download the WikiText-2 test split and run one short request against both paging implementations. This is a quick execution check. The full BF16 and FP32 comparisons use the same stock weights and test split.
+
+   ```powershell
+   python -X utf8 bench_pythia_native_paging.py --cases single_32 --repeats 1 --out out/reproduced/native-smoke.json
+   ```
+
+   [Full paging commands and reference results](PYTHIA_EXPERIMENTS.md#reproduce-the-transformers-paging-comparison)
+
+3. **Reproduce the four main experiments.** Download the train, validation and test splits, then run the [eight matched continued-training runs](PYTHIA_EXPERIMENTS.md#reproduce-the-four-main-experiments). Once the checkpoints exist, run the formal suite.
+
+   ```powershell
+   python -X utf8 bench_pythia_wikitext.py --metrics-dir out/reproduced/training --out out/reproduced/formal.json
+   ```
+
+   Compare `out/reproduced/formal.json` with the [formal results JSON](results/pythia_wikitext_final.json). Use the [current paging commands](PYTHIA_EXPERIMENTS.md#reproduce-the-current-paged-cache) for the README's 8-branch paging measurements and compare against the [first run](results/pythia_wikitext_paging_optimized.json) and [repeat](results/pythia_wikitext_paging_optimized_repeat.json).
+
+## Project history
 
 [Original character-level GPT experiments](https://github.com/tancy-920/mygpt/blob/eb6a5021ef8e647a6b263aa04ad11cf806bc491b/README.md) are available with their original benchmarks and documentation. Use `sample.py --run_name base` to select a trained character-model checkpoint.

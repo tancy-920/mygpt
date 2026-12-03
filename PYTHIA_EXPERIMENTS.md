@@ -50,21 +50,37 @@ The Transformers path reused all 1,536 prefix tokens per branch in both page bud
 
 ## Reproduce the experiments
 
-[Prepare the environment and model](LOCAL_DEPLOYMENT.md) first. In an active Python environment, install PyArrow and download the fixed WikiText-2 Parquet files. The loader verifies their SHA-256 hashes.
+[Prepare the Python 3.12 environment and pinned model](LOCAL_DEPLOYMENT.md#prepare-the-runtime-and-model) first. Run these commands from the repository root with a CUDA GPU that supports BF16.
+
+### Download WikiText-2 Raw
+
+Install PyArrow and download the fixed Parquet files. Keep all three splits for the four main experiments. Set `$splits` to `@('test')` for the stock-weight paging comparison alone. The loader verifies each downloaded split's SHA-256.
 
 ```powershell
 python -m pip install pyarrow==25.0.1
 $revision = 'b08601e04326c79dfdd32d625aee71d232d685c3'
 $folder = 'out/wikitext-2-raw-v1'
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
-foreach ($split in 'train', 'validation', 'test') {
+$splits = @('train', 'validation', 'test')
+foreach ($split in $splits) {
     $name = "$split-00000-of-00001.parquet"
     curl.exe --fail --location --output "$folder/$name" "https://huggingface.co/datasets/Salesforce/wikitext/resolve/$revision/wikitext-2-raw-v1/$name"
     if ($LASTEXITCODE -ne 0) { throw "Dataset download failed: $split" }
 }
 ```
 
-The native-backend comparison needs only the stock model and the test split. The other comparisons use the eight derived checkpoints. The training command writes the checkpoints under `out/` and metrics under `out/reproduced/training`, keeping the published training records available for comparison.
+### Reproduce the Transformers paging comparison
+
+Run these commands with the official checkpoint and the WikiText-2 test split. Compare with the [BF16 reference JSON](results/pythia_wikitext_native_paging_bf16.json) and the [FP32 reference JSON](results/pythia_wikitext_native_paging_fp32.json).
+
+```powershell
+python -X utf8 bench_pythia_native_paging.py --out out/reproduced/native-bf16.json
+python -X utf8 bench_pythia_native_paging.py --dtype float32 --repeats 3 --cases mixed_4 shared_8 shared_8_roomy --out out/reproduced/native-fp32.json
+```
+
+### Reproduce the four main experiments
+
+The formal suite uses eight derived checkpoints. The training command writes the checkpoints under `out/pythia-experiments` and metrics under `out/reproduced/training`. Compare the output of the formal suite with the [formal reference JSON](results/pythia_wikitext_final.json).
 
 ```powershell
 foreach ($seed in 1337, 2026) {
@@ -80,9 +96,14 @@ foreach ($seed in 1337, 2026) {
     }
 }
 python -X utf8 bench_pythia_wikitext.py --metrics-dir out/reproduced/training --out out/reproduced/formal.json
+```
+
+### Reproduce the current paged cache
+
+Use the seed-1337 RMSNorm + GQA checkpoint from the previous section. Compare the outputs with the [current paging reference JSON](results/pythia_wikitext_paging_optimized.json) and its [repeat](results/pythia_wikitext_paging_optimized_repeat.json).
+
+```powershell
 python -X utf8 bench_pythia.py --dataset wikitext2 --norm rmsnorm --n-kv-head 4 --checkpoint out/pythia-experiments/wiki_full_rmsnorm_gqa4_s1337.safetensors --cache dynamic paged paged-runs --lengths 32 512 1536 --out out/reproduced/paging.json
 python -X utf8 bench_pythia.py --dataset wikitext2 --norm rmsnorm --n-kv-head 4 --checkpoint out/pythia-experiments/wiki_full_rmsnorm_gqa4_s1337.safetensors --cache dynamic paged paged-runs --lengths 1536 --branches 8 --out out/reproduced/paging-repeat.json
-python -X utf8 bench_pythia_native_paging.py --out out/reproduced/native-bf16.json
-python -X utf8 bench_pythia_native_paging.py --dtype float32 --repeats 3 --cases mixed_4 shared_8 shared_8_roomy --out out/reproduced/native-fp32.json
 python -X utf8 -m unittest -v test_paged_runs
 ```
