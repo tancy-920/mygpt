@@ -27,6 +27,7 @@ sample.py —— 加载训练好的权重，生成一段文本
       这个值不能取负数。
 """
 import argparse
+import sys
 from pathlib import Path
 
 import torch
@@ -48,7 +49,7 @@ def load_model(run_name, device):
     return model, ckpt["chars"]
 
 
-def main():
+def legacy_main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run_name", type=str, default="base")
     ap.add_argument("--prompt", type=str, default=None,
@@ -108,6 +109,16 @@ def main():
     print(f"\n--- temperature={args.temperature}  top_k={args.top_k} "
           f"use_cache={args.use_cache} ---")
     print(text)
+
+
+def main():
+    if any(arg == "--run_name" or arg.startswith("--run_name=") for arg in sys.argv[1:]):
+        legacy_main()
+        return
+
+    from pythia_local import main as pythia_main
+
+    pythia_main()
 
 
 if __name__ == "__main__":

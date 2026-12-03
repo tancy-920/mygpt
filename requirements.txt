@@ -1,7 +1,11 @@
 # mygpt 依赖
 #
-# 只需 PyTorch。RTX 50 系（Blackwell / sm_120）需要 CUDA 12.8 及以上的构建：
+# GPU 上需先安装支持自身显卡的 PyTorch CUDA 构建。Pythia 已在 Windows cu130 上验证。
+# RTX 50 系（Blackwell / sm_120）需要 CUDA 12.8 及以上的构建：
 #     pip install torch --index-url https://download.pytorch.org/whl/cu128
 # 其他显卡 / 只用 CPU：
 #     pip install torch
 torch>=2.4
+transformers==5.18.0
+safetensors==0.8.0
+tokenizers==0.23.2
